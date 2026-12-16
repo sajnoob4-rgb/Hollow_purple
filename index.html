@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#07060d">
+<title>Reality Magic</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600&display=swap">
+<style>
+:root{--ink:#07060d;--paper:#ece9ff;--dim:#9a94c4;--glow:#8b5cf6;--ok:#2cff74;--warn:#ffb020;--bad:#ff4560;--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--paper);font:500 14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overscroll-behavior:none;touch-action:none;user-select:none;-webkit-user-select:none}
+#cam,#gl,#fx,#sk,.vig{position:fixed;inset:0;width:100%;height:100%}
+#cam{object-fit:cover;background:#000}
+#cam.mirror{transform:scaleX(-1)}
+#gl,#fx,#sk,.vig{pointer-events:none}
+.vig{background:radial-gradient(120% 90% at 50% 45%,transparent 45%,rgba(7,6,13,.75) 100%),linear-gradient(rgba(7,6,13,.3),rgba(7,6,13,.3))}
+
+.top{position:fixed;top:0;left:0;right:0;z-index:5;display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:calc(10px + var(--st)) 12px 0;pointer-events:none}
+.top>*{pointer-events:auto}
+.hud,.tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.tools{justify-content:flex-end}
+.brand{font:600 17px/1 Cinzel,Georgia,serif;letter-spacing:.14em;margin-right:6px;text-shadow:0 0 14px var(--glow),0 0 2px #000}
+.pill,.btn{display:flex;align-items:center;gap:7px;padding:6px 12px;border-radius:999px;border:1px solid rgba(160,140,255,.28);background:rgba(9,7,20,.68);color:var(--paper);font:inherit;font-size:12px}
+.btn{cursor:pointer;transition:border-color .25s,box-shadow .25s,opacity .3s}
+.btn:active{box-shadow:0 0 16px var(--glow);border-color:var(--glow)}
+#dot{width:8px;height:8px;border-radius:50%;background:var(--warn);color:var(--warn);box-shadow:0 0 8px currentColor;transition:background .3s}
+#dot[data-s=ok]{background:var(--ok);color:var(--ok)}
+#dot[data-s=err]{background:var(--bad);color:var(--bad)}
+
+
+.ui{transition:opacity .35s}
+.ui-off .ui{opacity:0;pointer-events:none}
+.ui-off #hide{opacity:.4}
+
+
+.gate{position:fixed;inset:0;z-index:9;display:grid;place-items:center;padding:20px;overflow-y:auto;background:radial-gradient(90% 70% at 50% 25%,#26164d,#07060d 70%);transition:opacity .6s,visibility .6s}
+.gate.off{opacity:0;visibility:hidden}
+.card{max-width:420px;text-align:center}
+.card h1{font:600 clamp(30px,8vw,44px)/1.05 Cinzel,Georgia,serif;letter-spacing:.1em;text-shadow:0 0 28px #8b5cf6}
+.card p{margin:12px 0 18px;color:var(--dim)}
+.g{list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 22px;padding:0;text-align:left;font-size:12.5px;color:var(--dim)}
+.g li{padding:8px 10px;border-radius:12px;border:1px solid rgba(139,92,246,.28);background:rgba(139,92,246,.1)}
+.g b{display:block;color:var(--paper);font-weight:600}
+#go{padding:14px 30px;border:0;border-radius:999px;color:#fff;font:600 16px system-ui,sans-serif;background:linear-gradient(135deg,#7c3aed,#22d3ee);box-shadow:0 0 30px rgba(124,58,237,.7);cursor:pointer}
+#go:disabled{opacity:.6}
+#err{min-height:1.4em;margin:14px 0 0;color:var(--bad);font-size:13px}
+@media (prefers-reduced-motion:reduce){.gate{transition:none}}
+</style>
+</head>
+<body>
+<video id="cam" class="mirror" playsinline muted autoplay></video>
+<div class="vig"></div>
+<canvas id="sk"></canvas>
+
+<header class="top">
+  <div class="hud ui">
+    <div class="brand">Reality Magic</div>
+    <div class="pill"><i id="dot" data-s="wait"></i><span id="st">Camera off</span></div>
+    <div class="pill" id="fps">-- FPS</div>
+  </div>
+  <div class="tools">
+    <button id="flip" class="btn ui" aria-label="Switch camera">Flip camera</button>
+    <button id="hide" class="btn">Hide UI</button>
+  </div>
+</header>
+
+<div class="gate" id="gate">
+  <div class="card">
+    <h1>Reality Magic</h1>
+    <p>Live hand tracking. Show one or two hands to the camera. Your video stays on this device and is never uploaded.</p>
+    <ul class="g">
+      <li><b>One hand</b>Green skeleton with red joints, tracked live</li>
+      <li><b>Two hands</b>Both hands link together with connecting lines</li>
+    </ul>
+    <button id="go">Enable camera</button>
+    <p id="err" role="alert"></p>
+  </div>
+</div>
+
+<script type="module">
+// REALITY MAGIC — live hand tracking (MediaPipe Hand Landmarker) with skeleton overlay
+const VER='0.10.14',CDN='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@'+VER;
+const MODEL='https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const $=id=>document.getElementById(id),TAU=Math.PI*2,clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const cam=$('cam'),skc=$('sk'),sk=skc.getContext('2d');
+let W=innerWidth,H=innerHeight,dpr=1,mirror=true,facing='user';
+let stream=null,lm=null,running=false,lastVT=-1,lastSeen=0,lastStatus='';
+
+$('hide').onclick=()=>{const o=document.body.classList.toggle('ui-off');$('hide').textContent=o?'Show UI':'Hide UI'};
+function resize(){W=innerWidth;H=innerHeight;dpr=Math.min(devicePixelRatio||1,2);skc.width=W*dpr|0;skc.height=H*dpr|0;sk.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);resize();
+
+/* ---------- Hands ---------- */
+const hands=[];
+const nh=()=>({pts:Array.from({length:21},()=>[0,0]),tg:Array.from({length:21},()=>[0,0]),fresh:true,g:'none',cand:'none',cn:0});
+function gest(q){
+ const d=(a,b)=>Math.hypot(q[a][0]-q[b][0],q[a][1]-q[b][1]),ps=d(0,9)||1,ex=(t,p)=>d(t,0)>d(p,0)*1.12;
+ const i=ex(8,6),m=ex(12,10),r=ex(16,14),k=ex(20,18);
+ if(d(4,8)<ps*.33&&d(8,0)>ps*1.1)return'pinch';
+ const n=i+m+r+k;
+ if(n===4)return'open';if(i&&m&&!r&&!k)return'peace';if(i&&!m&&!r&&!k)return'point';if(n===0)return'fist';return'none'}
+function ingest(res,now){
+ const L=res.landmarks||[];
+ if(!L.length){if(now-lastSeen>250)hands.length=0;return}
+ lastSeen=now;
+ const vw=cam.videoWidth,vh=cam.videoHeight,sc=Math.max(W/vw,H/vh),ox=(vw*sc-W)/2,oy=(vh*sc-H)/2;
+ const raw=L.slice(0,2).map(l=>l.map(p=>[(mirror?1-p.x:p.x)*vw*sc-ox,p.y*vh*sc-oy]));
+ raw.sort((a,b)=>a[0][0]-b[0][0]); // left hand on screen first, so matching points pair up
+ while(hands.length>raw.length)hands.pop();while(hands.length<raw.length)hands.push(nh());
+ raw.forEach((r,i)=>{const h=hands[i];
+  for(let j=0;j<21;j++){h.tg[j][0]=r[j][0];h.tg[j][1]=r[j][1];if(h.fresh){h.pts[j][0]=r[j][0];h.pts[j][1]=r[j][1]}}
+  h.fresh=false;
+  const g=gest(r);if(g===h.cand)h.cn++;else{h.cand=g;h.cn=1}
+  if(h.cn>=2)h.g=g})}
+function smooth(dt){
+ for(const h of hands){const T=h.tg,Q=h.pts;
+  const wd=Math.hypot(T[0][0]-Q[0][0],T[0][1]-Q[0][1]),a=1-Math.exp(-dt*(10+Math.min(45,wd/3))); // steady when still, quick when moving
+  for(let j=0;j<21;j++){Q[j][0]+=(T[j][0]-Q[j][0])*a;Q[j][1]+=(T[j][1]-Q[j][1])*a}}}
+
+/* ---------- Drawing ---------- */
+const LINES=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+const LINK=[0,4,8,12,16,20]; // wrist + fingertips link to their match on the other hand
+function draw(){
+ sk.clearRect(0,0,W,H);if(!hands.length)return;
+ sk.lineCap='round';sk.lineJoin='round';
+ if(hands.length===2){
+  const a=hands[0].pts,b=hands[1].pts;
+  sk.strokeStyle='rgba(90,220,255,.9)';sk.lineWidth=2.5;sk.beginPath();
+  for(const j of LINK){sk.moveTo(a[j][0],a[j][1]);sk.lineTo(b[j][0],b[j][1])}
+  sk.stroke();
+  sk.fillStyle='#ffffff';sk.beginPath();
+  for(const j of LINK){const x=(a[j][0]+b[j][0])/2,y=(a[j][1]+b[j][1])/2;sk.moveTo(x+3,y);sk.arc(x,y,3,0,TAU)}
+  sk.fill()}
+ sk.strokeStyle='#27ff6b';sk.lineWidth=3;sk.beginPath();
+ for(const h of hands)for(const l of LINES){sk.moveTo(h.pts[l[0]][0],h.pts[l[0]][1]);sk.lineTo(h.pts[l[1]][0],h.pts[l[1]][1])}
+ sk.stroke();sk.fillStyle='#ff1f3d';sk.beginPath();
+ for(const h of hands)for(const p of h.pts){sk.moveTo(p[0]+4.5,p[1]);sk.arc(p[0],p[1],4.5,0,TAU)}
+ sk.fill()}
+
+/* ---------- Frame ---------- */
+const GN={open:'Open palm',fist:'Fist',pinch:'Pinch',point:'Pointing',peace:'Peace sign'};
+const stEl=$('st'),dot=$('dot'),fpsEl=$('fps');let last=0,fr=0,ft=0;
+function status(){
+ const s=hands.length?(hands.length===2?'Two hands · connected':'1 hand'+(GN[hands[0].g]?' · '+GN[hands[0].g]:'')):'Show your hands';
+ if(s!==lastStatus){lastStatus=s;stEl.textContent=s;dot.dataset.s=hands.length?'ok':'wait'}}
+function loop(now){
+ requestAnimationFrame(loop);
+ if(!running)return;
+ const dt=clamp((now-last)/1000||.016,.001,.05);last=now;
+ if(lm&&cam.readyState>=2&&cam.currentTime!==lastVT){lastVT=cam.currentTime;
+  try{ingest(lm.detectForVideo(cam,now),now)}catch(e){console.warn(e)}}
+ smooth(dt);draw();status();
+ fr++;if(now-ft>500){fpsEl.textContent=Math.round(fr*1000/(now-ft))+' FPS';fr=0;ft=now}}
+
+/* ---------- Camera & model ---------- */
+async function openCam(){
+ if(!isSecureContext||!navigator.mediaDevices?.getUserMedia)throw{name:'Insecure'};
+ stream?.getTracks().forEach(t=>t.stop());
+ const tries=[{facingMode:{ideal:facing},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}},{facingMode:{ideal:facing}},true];
+ let err;stream=null;
+ for(const v of tries){try{stream=await navigator.mediaDevices.getUserMedia({audio:false,video:v});break}catch(e){err=e;if(e.name==='NotAllowedError'||e.name==='SecurityError')throw e}}
+ if(!stream)throw err;
+ cam.srcObject=stream;cam.muted=true;await cam.play();lastVT=-1}
+async function loadModel(){
+ try{
+  const {HandLandmarker,FilesetResolver}=await import(CDN+'/vision_bundle.mjs');
+  const fs=await FilesetResolver.forVisionTasks(CDN+'/wasm');
+  const mk=d=>HandLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:MODEL,delegate:d},runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.5,minHandPresenceConfidence:.5,minTrackingConfidence:.5});
+  try{lm=await mk('GPU')}catch(e){lm=await mk('CPU')}
+ }catch(e){console.error(e);throw{name:'ModelError'}}}
+function msg(e){
+ switch(e&&e.name){
+  case'Insecure':return'The camera needs HTTPS or localhost. Open this page from a secure address.';
+  case'NotAllowedError':case'SecurityError':return'Camera access is blocked. Tap the lock icon in Chrome, allow Camera, then try again.';
+  case'NotFoundError':case'OverconstrainedError':return'No camera was found on this device.';
+  case'NotReadableError':case'AbortError':return'Another app is using the camera. Close it and try again.';
+  case'ModelError':return'The hand-tracking model could not load. Check your connection and try again.';
+  default:return'Something went wrong starting the camera. Reload the page and try again.'}}
+async function start(){
+ const go=$('go'),err=$('err');go.disabled=true;err.textContent='';go.textContent='Starting camera…';
+ try{
+  await openCam();
+  if(!lm){go.textContent='Loading hand model…';await loadModel()}
+  $('gate').classList.add('off');running=true;
+  navigator.wakeLock?.request('screen').catch(()=>{});
+ }catch(e){err.textContent=msg(e);go.textContent='Try again';dot.dataset.s='err';stEl.textContent='Error'}
+ go.disabled=false}
+$('go').onclick=start;
+$('flip').onclick=async()=>{
+ const prev=facing;facing=facing==='user'?'environment':'user';mirror=facing==='user';
+ try{await openCam();cam.classList.toggle('mirror',mirror);hands.length=0}
+ catch(e){facing=prev;mirror=prev==='user';stEl.textContent=msg(e);lastStatus=''}};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&running&&cam.paused)cam.play().catch(()=>{})});
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
